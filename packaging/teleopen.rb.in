@@ -1,0 +1,15 @@
+cask "teleopen" do
+  version "@VERSION@"
+  sha256 "@SHA256@"
+
+  url "@URL@"
+  name "Teleopen"
+  desc "Receive links and OAuth callbacks from paired devices over Tailscale"
+  homepage "https://github.com/double-thinker/teleopen"
+
+  depends_on macos: :sonoma
+
+  app "Teleopen.app"
+  binary "#{appdir}/Teleopen.app/Contents/MacOS/teleopen-core", target: "teleopen"
+  caveats "Run teleopen install on each device, starting with the receiver. Open Teleopen.app to receive links on this Mac."
+end

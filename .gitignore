@@ -1,0 +1,11 @@
+/build/
+/dist/
+/teleopen
+.DS_Store
+.env
+.env.*
+*.key
+*.p12
+*.mobileprovision
+devices.json
+__pycache__/

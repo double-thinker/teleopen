@@ -1,0 +1,80 @@
+name: Test and release
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: teleopen-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Test on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.x'
+      - run: make test
+      - name: Check CLI installation
+        run: |
+          GOBIN="$RUNNER_TEMP/bin" go install .
+          "$RUNNER_TEMP/bin/teleopen" --help
+
+  release:
+    name: Package and publish
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: test
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.x'
+      - name: Select next patch version
+        id: version
+        run: python3 packaging/next-version.py >> "$GITHUB_OUTPUT"
+      - name: Build and verify packages
+        if: steps.version.outputs.version != ''
+        env:
+          TELEOPEN_SIGN_IDENTITY: '-'
+          VERSION: ${{ steps.version.outputs.version }}
+          TELEOPEN_ZIP_URL: https://github.com/${{ github.repository }}/releases/download/v${{ steps.version.outputs.version }}/teleopen-${{ steps.version.outputs.version }}-macos-universal.zip
+        run: |
+          make package
+          test "$(build/Teleopen.app/Contents/MacOS/teleopen-core --version)" = "teleopen version $VERSION"
+          cd "dist/$VERSION"
+          shasum -a 256 -c SHA256SUMS
+          ruby -c Casks/teleopen.rb
+          for archive in *.tar.gz; do tar -tzf "$archive"; done
+          ditto -x -k *.zip "$RUNNER_TEMP/unpacked"
+          codesign --verify --deep --strict "$RUNNER_TEMP/unpacked/Teleopen.app"
+      - name: Create GitHub release and Go tag
+        if: steps.version.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          cd "dist/$VERSION"
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Teleopen $VERSION" \
+            --notes "macOS 14+ universal app, ad hoc signed and not notarized. Linux amd64 and arm64 binaries. See the README for installation and security notes." \
+            --generate-notes *.tar.gz *.zip SHA256SUMS Casks/teleopen.rb
